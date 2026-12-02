@@ -54,7 +54,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           <ThemeToggle />
         </div>
       </header>
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:py-10">{children}</main>
+      <main className="mx-auto w-full max-w-6xl min-w-0 flex-1 px-4 py-6 sm:py-10">{children}</main>
       <footer className="border-t border-slate-200 py-6 text-center text-sm text-slate-500 dark:border-slate-800">
         Matemática Numérica · Ciencia de la Computación · MATCOM, Universidad de La Habana · 2026-2027 🇨🇺
       </footer>

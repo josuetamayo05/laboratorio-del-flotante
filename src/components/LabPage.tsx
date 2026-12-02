@@ -27,7 +27,7 @@ export default function LabPage({
 }) {
   const formulas = Array.isArray(formula) ? formula : [formula]
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       <div>
         <Link to="/" className="text-sm text-indigo-600 hover:underline dark:text-indigo-400">← Todos los laboratorios</Link>
         <h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">
@@ -38,14 +38,14 @@ export default function LabPage({
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <section className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-4 sm:p-5 dark:border-indigo-500/30 dark:bg-indigo-500/10">
+        <section className="min-w-0 rounded-2xl border border-indigo-200 bg-indigo-50/60 p-4 sm:p-5 dark:border-indigo-500/30 dark:bg-indigo-500/10">
           <h2 className="mb-2 font-semibold">🤔 ¿Qué está pasando?</h2>
           <div className="space-y-2 text-sm leading-relaxed text-slate-700 dark:text-slate-300">{explanation}</div>
           <div className="mt-3 rounded-xl bg-white/70 px-2 dark:bg-slate-900/60">
             {formulas.map(f => <Tex key={f} block>{f}</Tex>)}
           </div>
         </section>
-        <section className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 sm:p-5 dark:border-emerald-500/30 dark:bg-emerald-500/10">
+        <section className="min-w-0 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 sm:p-5 dark:border-emerald-500/30 dark:bg-emerald-500/10">
           <h2 className="mb-2 font-semibold">🧑‍🔬 Pruébalo tú</h2>
           <div className="grid gap-2">
             {examples.map(ex => (
