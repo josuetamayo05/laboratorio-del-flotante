@@ -80,8 +80,13 @@ export interface Conic {
  *    b·(xy) + c·(y²) + d·x + e·y + f = -x²
  * Con 10 puntos y 5 incógnitas es un sistema sobredeterminado 10×5 → QR.
  */
+/** Matriz del sistema de la cónica: fila i = [x_i·y_i, y_i², x_i, y_i, 1] */
+export function conicMatrix(xs: readonly number[], ys: readonly number[]): Matrix {
+  return xs.map((x, i) => [x * ys[i], ys[i] * ys[i], x, ys[i], 1])
+}
+
 export function fitConic(xs: readonly number[], ys: readonly number[]): Conic {
-  const A = xs.map((x, i) => [x * ys[i], ys[i] * ys[i], x, ys[i], 1])
+  const A = conicMatrix(xs, ys)
   const rhs = xs.map(x => -x * x)
   const [b, c, d, e, f] = leastSquaresQR(A, rhs)
   return { b, c, d, e, f }
