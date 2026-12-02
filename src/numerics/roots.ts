@@ -11,7 +11,7 @@
 
 export type Fn = (x: number) => number
 
-export type MethodId = 'biseccion' | 'regulaFalsi' | 'newton' | 'secante'
+export type MethodId = 'biseccion' | 'regulaFalsi' | 'newton' | 'secante' | 'illinois' | 'newtonAmortiguado' | 'cuerda'
 
 export interface IterRow {
   k: number
@@ -27,6 +27,8 @@ export interface IterRow {
   from?: number
   /** Paso relativo |x_k - x_{k-1}| / |x_k| */
   relStep: number
+  /** Factor de amortiguamiento λ (Newton amortiguado) */
+  lambda?: number
 }
 
 export type StopReason = 'paso' | 'residuo' | 'maxIter' | 'error' | 'exacto'
@@ -215,6 +217,120 @@ export function secant(f: Fn, x0: number, x1: number, opts: RootOptions): RootRe
     if (Math.abs(fx) < ftol) return { method: 'secante', root: x, iterations: k, rows, converged: true, stopReason: 'residuo' }
   }
   return { method: 'secante', root: x, iterations: maxIter, rows, converged: false, stopReason: 'maxIter' }
+}
+
+/**
+ * ILLINOIS (Regula Falsi modificada). Regula Falsi se estanca cuando un
+ * extremo queda fijo muchas veces. Illinois divide a la mitad el valor de f
+ * en el extremo que se retiene por segunda vez seguida: así la recta secante
+ * "se inclina" y el extremo fijo termina moviéndose. Orden ≈ 1.44.
+ */
+export function illinois(f: Fn, a: number, b: number, opts: RootOptions): RootResult {
+  const { tol, maxIter } = opts
+  const ftol = opts.ftol ?? tol
+  const rows: IterRow[] = []
+  let fa = f(a)
+  let fb = f(b)
+  if (bad(fa) || bad(fb)) return fail('illinois', rows, 'f(a) o f(b) no es un número (NaN o ∞).')
+  if (!(a < b)) return fail('illinois', rows, 'Se necesita a < b.')
+  if (fa === 0) return { method: 'illinois', root: a, iterations: 0, rows, converged: true, stopReason: 'exacto' }
+  if (fb === 0) return { method: 'illinois', root: b, iterations: 0, rows, converged: true, stopReason: 'exacto' }
+  if (Math.sign(fa) === Math.sign(fb)) return fail('illinois', rows, 'f(a) y f(b) tienen el mismo signo: no hay cambio de signo en [a, b].')
+  let side = 0 // -1: la última vez se movió b (a se quedó); +1: se movió a
+  let prev = NaN
+  for (let k = 1; k <= maxIter; k++) {
+    const c = b - (fb * (b - a)) / (fb - fa)
+    const fc = f(c)
+    if (bad(fc)) return fail('illinois', rows, `f(${c}) dio NaN.`)
+    const step = k === 1 ? NaN : relStep(c, prev)
+    rows.push({ k, x: c, fx: fc, a, b, relStep: step })
+    if (fc === 0) return { method: 'illinois', root: c, iterations: k, rows, converged: true, stopReason: 'exacto' }
+    if (Math.abs(fc) < ftol) return { method: 'illinois', root: c, iterations: k, rows, converged: true, stopReason: 'residuo' }
+    if (step < tol) return { method: 'illinois', root: c, iterations: k, rows, converged: true, stopReason: 'paso' }
+    if (Math.sign(fc) === Math.sign(fb)) {
+      b = c
+      fb = fc
+      if (side === -1) fa /= 2 // a se retiene por segunda vez: le bajamos el peso
+      side = -1
+    } else {
+      a = c
+      fa = fc
+      if (side === 1) fb /= 2
+      side = 1
+    }
+    prev = c
+  }
+  return { method: 'illinois', root: rows[rows.length - 1].x, iterations: maxIter, rows, converged: false, stopReason: 'maxIter' }
+}
+
+/**
+ * NEWTON AMORTIGUADO. Se calcula la dirección de Newton h_k = -f(x_k)/f'(x_k)
+ * y se avanza x_{k+1} = x_k + λ_k h_k con 0 < λ_k ≤ 1: se empieza con λ = 1 y
+ * se divide a la mitad mientras |f| no disminuya. Evita que Newton salte lejos
+ * y diverja; cerca de la raíz λ = 1 y vuelve a ser cuadrático.
+ */
+export function dampedNewton(f: Fn, df: Fn, x0: number, opts: RootOptions): RootResult {
+  const { tol, maxIter } = opts
+  const ftol = opts.ftol ?? tol
+  const rows: IterRow[] = []
+  let x = x0
+  let fx = f(x)
+  if (bad(fx)) return fail('newtonAmortiguado', rows, 'f(x0) no es un número (NaN o ∞).')
+  if (fx === 0) return { method: 'newtonAmortiguado', root: x, iterations: 0, rows, converged: true, stopReason: 'exacto' }
+  for (let k = 1; k <= maxIter; k++) {
+    const d = df(x)
+    if (bad(d)) return fail('newtonAmortiguado', rows, `f'(${x}) dio NaN.`)
+    if (d === 0) return fail('newtonAmortiguado', rows, `f'(x) = 0 en x = ${x}: la tangente es horizontal.`)
+    const h = -fx / d // dirección de Newton
+    let lambda = 1
+    let xNew = x + h
+    let fNew = f(xNew)
+    // Retroceso: mientras no mejore |f|, acortamos el paso a la mitad
+    while ((bad(fNew) || Math.abs(fNew) >= Math.abs(fx)) && lambda > 1 / 1024) {
+      lambda /= 2
+      xNew = x + lambda * h
+      fNew = f(xNew)
+    }
+    if (bad(xNew) || bad(fNew)) return fail('newtonAmortiguado', rows, 'Apareció NaN o ∞: el método diverge.')
+    const step = relStep(xNew, x)
+    rows.push({ k, x: xNew, fx: fNew, dfx: d, from: x, relStep: step, lambda })
+    x = xNew
+    fx = fNew
+    if (fx === 0) return { method: 'newtonAmortiguado', root: x, iterations: k, rows, converged: true, stopReason: 'exacto' }
+    if (step < tol) return { method: 'newtonAmortiguado', root: x, iterations: k, rows, converged: true, stopReason: 'paso' }
+    if (Math.abs(fx) < ftol) return { method: 'newtonAmortiguado', root: x, iterations: k, rows, converged: true, stopReason: 'residuo' }
+  }
+  return { method: 'newtonAmortiguado', root: x, iterations: maxIter, rows, converged: false, stopReason: 'maxIter' }
+}
+
+/**
+ * MÉTODO DE LA CUERDA (Whittaker). Como Newton pero con la derivada FIJA del
+ * punto inicial:  x_{k+1} = x_k - f(x_k) / f'(x_0).
+ * Solo se calcula f' una vez (en sistemas: una sola factorización de J(x0)),
+ * a cambio de convergencia solo LINEAL.
+ */
+export function chord(f: Fn, df: Fn, x0: number, opts: RootOptions): RootResult {
+  const { tol, maxIter } = opts
+  const ftol = opts.ftol ?? tol
+  const rows: IterRow[] = []
+  const d0 = df(x0) // la única derivada que se calcula
+  let x = x0
+  let fx = f(x)
+  if (bad(fx) || bad(d0)) return fail('cuerda', rows, 'f(x0) o f\'(x0) no es un número.')
+  if (d0 === 0) return fail('cuerda', rows, "f'(x0) = 0: la cuerda es horizontal.")
+  for (let k = 1; k <= maxIter; k++) {
+    const xNew = x - fx / d0
+    const fNew = f(xNew)
+    if (bad(xNew) || bad(fNew) || Math.abs(xNew) > 1e15) return fail('cuerda', rows, 'Apareció NaN o ∞: el método diverge.')
+    const step = relStep(xNew, x)
+    rows.push({ k, x: xNew, fx: fNew, dfx: d0, from: x, relStep: step })
+    x = xNew
+    fx = fNew
+    if (fx === 0) return { method: 'cuerda', root: x, iterations: k, rows, converged: true, stopReason: 'exacto' }
+    if (step < tol) return { method: 'cuerda', root: x, iterations: k, rows, converged: true, stopReason: 'paso' }
+    if (Math.abs(fx) < ftol) return { method: 'cuerda', root: x, iterations: k, rows, converged: true, stopReason: 'residuo' }
+  }
+  return { method: 'cuerda', root: x, iterations: maxIter, rows, converged: false, stopReason: 'maxIter' }
 }
 
 /**

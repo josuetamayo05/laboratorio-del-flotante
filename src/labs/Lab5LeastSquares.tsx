@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { Analogy, Topic } from '../components/Deeper'
 import LabPage from '../components/LabPage'
 import Plot, { COLORS, pathFrom } from '../components/Plot'
 import Tex from '../components/Tex'
@@ -43,7 +44,9 @@ function polyTex(coef: number[], t: string): string {
 // ---------------------------------------------------------------------------
 // Modo 1: recta / polinomio
 // ---------------------------------------------------------------------------
-function PolyMode({ text, setText, degree, setDegree, center, setCenter }: {
+function PolyMode({ text, setText, degree, setDegree, center, setCenter, predText, setPredText }: {
+  predText: string
+  setPredText: (s: string) => void
   text: string
   setText: (s: string) => void
   degree: number
@@ -51,7 +54,6 @@ function PolyMode({ text, setText, degree, setDegree, center, setCenter }: {
   center: boolean
   setCenter: (c: boolean) => void
 }) {
-  const [predText, setPredText] = useState('2011, 2012')
   const [wrap, width] = useWidth<HTMLDivElement>()
   const { xs, ys, bad } = useMemo(() => parsePoints(text), [text])
   const preds = predText.split(/[\s,;]+/).filter(Boolean).map(Number).filter(Number.isFinite)
@@ -66,7 +68,10 @@ function PolyMode({ text, setText, degree, setDegree, center, setCenter }: {
     }
   }, [xs, ys, degree, shift])
 
-  const evalQR = (x: number) => (typeof fit === 'string' ? NaN : polyEval(fit.qr, x - shift))
+  // Curva principal: QR si G tiene rango completo; si no, la pseudoinversa (SVD)
+  const main = typeof fit === 'string' ? null : (fit.qr ?? fit.svd)
+  const mainLabel = typeof fit !== 'string' && !fit.qr ? 'Pseudoinversa (SVD)' : 'QR (Householder)'
+  const evalQR = (x: number) => (main ? polyEval(main, x - shift) : NaN)
   const evalN = (x: number) => (typeof fit === 'string' || !fit.normal ? NaN : polyEval(fit.normal, x - shift))
 
   const allX = [...xs, ...preds]
@@ -127,7 +132,7 @@ function PolyMode({ text, setText, degree, setDegree, center, setCenter }: {
               </Plot>
             </div>
             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-              <span className="inline-flex items-center gap-1.5"><span className="inline-block h-1 w-4 rounded" style={{ background: COLORS.blue }} />QR (Householder)</span>
+              <span className="inline-flex items-center gap-1.5"><span className="inline-block h-1 w-4 rounded" style={{ background: COLORS.blue }} />{mainLabel}</span>
               <span className="inline-flex items-center gap-1.5"><span className="inline-block h-1 w-4 rounded border-t-2 border-dashed" style={{ borderColor: COLORS.orange }} />Ecuaciones normales</span>
               <span className="inline-flex items-center gap-1.5"><span className="inline-block size-2.5 rounded-full" style={{ background: COLORS.green }} />Pronósticos</span>
             </div>
@@ -138,7 +143,11 @@ function PolyMode({ text, setText, degree, setDegree, center, setCenter }: {
             <div className="space-y-2 text-sm">
               <div className="overflow-x-auto rounded-xl bg-blue-50 px-3 dark:bg-blue-500/10">
                 <span className="text-xs font-medium" style={{ color: COLORS.blue }}>QR (Householder)</span>
-                <Tex block>{polyTex(fit.qr, t)}</Tex>
+                {fit.qr ? <Tex block>{polyTex(fit.qr, t)}</Tex> : <p className="py-2 text-rose-500">Falló: {fit.qrError}</p>}
+              </div>
+              <div className="overflow-x-auto rounded-xl bg-emerald-50 px-3 dark:bg-emerald-500/10">
+                <span className="text-xs font-medium" style={{ color: COLORS.green }}>Pseudoinversa a = G⁺y = VΣ⁺Uᵀy (SVD, solución de norma mínima)</span>
+                <Tex block>{polyTex(fit.svd, t)}</Tex>
               </div>
               <div className="overflow-x-auto rounded-xl bg-orange-50 px-3 dark:bg-orange-500/10">
                 <span className="text-xs font-medium" style={{ color: COLORS.orange }}>Ecuaciones normales GᵀG a = Gᵀy</span>
@@ -146,23 +155,35 @@ function PolyMode({ text, setText, degree, setDegree, center, setCenter }: {
               </div>
             </div>
             <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <Stat label="cond(G)" value={fmt(fit.condG, 4)} />
+              <Stat label="cond(G)" value={fit.rank < degree + 1 ? '∞' : fmt(fit.condG, 4)} hint={fit.rank < degree + 1 ? 'σ_min = 0: G es singular' : undefined} />
               <Stat label="cond(GᵀG)" value={fmt(fit.condGtG, 4)} />
               <Stat
                 label="cond(G)²"
                 value={fmt(fit.condG ** 2, 4)}
                 hint={Math.abs(fit.condGtG / fit.condG ** 2 - 1) < 0.05 ? '≈ cond(GᵀG) ✔️' : 'GᵀG ya ni se puede calcular bien en doble precisión'}
               />
-              <Stat label="Residuo ‖Ga − y‖" value={fmt(fit.residualQR, 6)} hint={`normales: ${fmt(fit.residualNormal, 6)}`} />
+              <Stat label="Residuo ‖Ga − y‖" value={fmt(fit.qr ? fit.residualQR : fit.residualSVD, 6)} hint={`normales: ${fmt(fit.residualNormal, 6)}`} />
+              <Stat label="Rango de G" value={`${fit.rank} de ${degree + 1}`} hint={fit.rank < degree + 1 ? 'columnas dependientes: solo la SVD responde' : 'rango completo ✔️'} />
+              <Stat
+                label="Cifras que se pueden perder"
+                value={fit.rank < degree + 1 || fit.condG > 1e16 ? 'todas' : `≈ ${Math.max(0, Math.log10(fit.condG)).toFixed(1)}`}
+                hint="≈ log₁₀ cond(G), de unas 16"
+              />
+              <Stat label="…con ecuaciones normales" value={fit.rank < degree + 1 || fit.condGtG > 1e16 ? 'todas' : `≈ ${Math.max(0, Math.log10(fit.condGtG)).toFixed(1)}`} hint="≈ log₁₀ cond(GᵀG)" />
             </div>
-            {fit.condG > 1e14 && (
+            {!fit.qr && (
+              <div className="mt-3">
+                <Alert kind="warn">🧩 {fit.qrError} La curva azul usa la pseudoinversa: entre las infinitas soluciones, la de norma mínima.</Alert>
+              </div>
+            )}
+            {fit.qr && fit.condG > 1e14 && (
               <div className="mt-3">
                 <Alert kind="error">
                   🚨 cond(G) ≈ {fmt(fit.condG, 2)} ≥ 1/ε ≈ 4.5·10¹⁵: incluso QR pierde casi todas las cifras. {!center && 'Centrar los datos (x − x̄) lo arregla.'}
                 </Alert>
               </div>
             )}
-            {fit.condGtG > 1e12 && (
+            {fit.qr && fit.condGtG > 1e12 && (
               <div className="mt-3">
                 <Alert kind="warn">
                   ⚠️ cond(GᵀG) ≈ {fmt(fit.condGtG, 2)}: con ~16 cifras de doble precisión, las ecuaciones normales pueden perder casi todas.
@@ -173,7 +194,7 @@ function PolyMode({ text, setText, degree, setDegree, center, setCenter }: {
             {preds.length > 0 && (
               <Table
                 className="mt-4"
-                head={['x', 'Pronóstico (QR)', 'Pronóstico (normales)', 'Diferencia']}
+                head={['x', `Pronóstico (${fit.qr ? 'QR' : 'SVD'})`, 'Pronóstico (normales)', 'Diferencia']}
                 rows={preds.map(x => [fmt(x, 8), fmt(evalQR(x), 8), fmt(evalN(x), 8), fmt(Math.abs(evalQR(x) - evalN(x)), 3)])}
               />
             )}
@@ -290,6 +311,7 @@ export default function Lab5LeastSquares() {
   const [runs, setRuns] = useState<Perturbed[]>([])
   const [degree, setDegree] = useState(1)
   const [center, setCenter] = useState(false)
+  const [predText, setPredText] = useState('2011, 2012')
 
   return (
     <LabPage
@@ -306,13 +328,27 @@ export default function Lab5LeastSquares() {
       }
       formula={['\\min_x \\|Gx-y\\|_2 \\;\\Longrightarrow\\; Rx = Q^{T}y', '\\operatorname{cond}(G^{T}G) = \\operatorname{cond}(G)^2']}
       examples={[
-        { label: '⚡ Demanda eléctrica 2004–2010 (recta)', description: 'y = 10.5357x − 21046.32 · pronósticos 141.0 y 151.54', load: () => { setMode('poly'); setText(DEMAND); setDegree(1); setCenter(false) } },
-        { label: '😱 Mismos datos, grado 3 sin centrar', description: 'cond(GᵀG) explota y las ecuaciones normales se estropean', load: () => { setMode('poly'); setText(DEMAND); setDegree(3); setCenter(false) } },
+        { label: '⚡ Demanda eléctrica 2004–2010 (recta)', description: 'y = 10.5357x − 21046.32 · pronósticos 141.0 y 151.54', load: () => { setMode('poly'); setText(DEMAND); setDegree(1); setCenter(false); setPredText('2011, 2012') } },
+        { label: '😱 Mismos datos, grado 3 sin centrar', description: 'cond(GᵀG) explota y las ecuaciones normales se estropean', load: () => { setMode('poly'); setText(DEMAND); setDegree(3); setCenter(false); setPredText('2011, 2012') } },
+        { label: '🧩 Datos repetidos, grado 2', description: 'Solo dos x distintas: G no tiene rango completo y QR no puede', load: () => { setMode('poly'); setText('1, 1\n1, 3\n2, 2\n2, 4'); setDegree(2); setCenter(false); setPredText('3') } },
         { label: '🪐 Órbita del planeta con ruido 0.005', description: 'Pulsa «Perturbar» varias veces', load: () => { setMode('orbit'); setNoise(0.005); setRuns([]) } },
       ]}
+      deeper={
+        <>
+          <Topic title="📏 ¿Qué mide el número de condición?" formula="\operatorname{cond}(A) = \|A\|\,\|A^{-1}\| \ge 1,\qquad \frac{\|\Delta x\|}{\|x\|} \lesssim \operatorname{cond}(A)\,\frac{\|\Delta b\|}{\|b\|}">
+            <p>Es el factor por el que se puede amplificar un error relativo en los datos. En norma 2 vale σ_max/σ_min (cociente de valores singulares). Regla práctica: se pierden unas <b>log₁₀ cond(A)</b> cifras de las ~16 de la doble precisión; si cond(A) ≈ 1/ε no queda ninguna fiable.</p>
+            <p>Ojo: un residuo pequeño <b>no garantiza</b> un error pequeño cuando cond(A) es grande. Es una propiedad del <i>problema</i>, no del algoritmo: un buen algoritmo (QR) no la empeora; uno malo (GᵀG) la eleva al cuadrado.</p>
+          </Topic>
+          <Topic title="🔄 ¿Y la inversa de cualquier matriz?" formula="A = U\Sigma V^{T}\;\Longrightarrow\; A^{+} = V\Sigma^{+}U^{T},\qquad \Sigma^{+} = \operatorname{diag}(1/\sigma_i \text{ si } \sigma_i \ne 0)">
+            <p>Si A no es cuadrada o es singular, la herramienta es la <b>pseudoinversa de Moore–Penrose</b>, que sale de la SVD: x = A⁺b es la solución de mínimos cuadrados de norma mínima (la tarjeta verde de arriba). Si A es invertible, A⁺ = A⁻¹.</p>
+            <p>Para una A cuadrada invertible se factoriza una vez <b>PA = LU</b> y se resuelve AX = I columna a columna (n sistemas triangulares, O(n³)). Pero en la práctica casi nunca se calcula A⁻¹: para A⁻¹b se resuelve el sistema Ax = b, que es más barato y más estable.</p>
+          </Topic>
+          <Analogy emoji="🎂"><b>Pastel repartido</b>: no hay un corte que deje a todos exactamente satisfechos, así que mínimos cuadrados busca el reparto que minimiza la suma de las quejas al cuadrado.</Analogy>
+        </>
+      }
     >
       <Segmented options={[{ value: 'poly', label: '📈 Recta / polinomio' }, { value: 'orbit', label: '🪐 Órbita del planeta' }]} value={mode} onChange={setMode} />
-      {mode === 'poly' ? <PolyMode text={text} setText={setText} degree={degree} setDegree={setDegree} center={center} setCenter={setCenter} /> : <OrbitMode noise={noise} setNoise={setNoise} runs={runs} setRuns={setRuns} />}
+      {mode === 'poly' ? <PolyMode text={text} setText={setText} degree={degree} setDegree={setDegree} center={center} setCenter={setCenter} predText={predText} setPredText={setPredText} /> : <OrbitMode noise={noise} setNoise={setNoise} runs={runs} setRuns={setRuns} />}
     </LabPage>
   )
 }

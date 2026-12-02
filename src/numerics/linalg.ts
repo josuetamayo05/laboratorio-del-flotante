@@ -127,46 +127,152 @@ export function leastSquaresNormal(A: Matrix, b: Vector): Vector {
 }
 
 /**
- * Valores singulares por el método de Jacobi de un lado (Hestenes).
- * Se aplican rotaciones a pares de columnas hasta que todas sean ortogonales;
- * entonces las normas de las columnas son los valores singulares.
- * Es muy preciso (no forma AᵀA). Devuelve σ ordenados de mayor a menor.
+ * SVD por el método de Jacobi de un lado (Hestenes): A = U Σ Vᵀ.
+ * Se aplican rotaciones a pares de columnas de A (y las mismas a V) hasta que
+ * todas las columnas sean ortogonales. Entonces σ_j = ‖columna j‖ y
+ * u_j = columna j / σ_j. Es muy preciso porque nunca forma AᵀA.
+ * Devuelve σ ordenados de mayor a menor, con U (m×n) y V (n×n) a juego.
  */
-export function singularValues(A: Matrix, sweeps = 60): number[] {
-  const U = clone(A)
-  const m = U.length, n = U[0].length
+export function svd(A: Matrix, sweeps = 60): { U: Matrix; sigma: number[]; V: Matrix } {
+  const W = clone(A)
+  const m = W.length, n = W[0].length
+  const V: Matrix = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)))
   for (let sweep = 0; sweep < sweeps; sweep++) {
     let off = 0
     for (let p = 0; p < n - 1; p++)
       for (let q = p + 1; q < n; q++) {
         let alpha = 0, beta = 0, gamma = 0
         for (let i = 0; i < m; i++) {
-          alpha += U[i][p] * U[i][p]
-          beta += U[i][q] * U[i][q]
-          gamma += U[i][p] * U[i][q]
+          alpha += W[i][p] * W[i][p]
+          beta += W[i][q] * W[i][q]
+          gamma += W[i][p] * W[i][q]
         }
-        if (gamma === 0) continue
+        if (gamma === 0 || alpha === 0 || beta === 0) continue
         off = Math.max(off, Math.abs(gamma) / Math.sqrt(alpha * beta))
-        // Rotación que hace ortogonales las columnas p y q
+        // Rotación de Jacobi que hace ortogonales las columnas p y q
         const zeta = (beta - alpha) / (2 * gamma)
         const t = Math.sign(zeta || 1) / (Math.abs(zeta) + Math.sqrt(1 + zeta * zeta))
         const c = 1 / Math.sqrt(1 + t * t)
         const s = c * t
         for (let i = 0; i < m; i++) {
-          const up = U[i][p], uq = U[i][q]
-          U[i][p] = c * up - s * uq
-          U[i][q] = s * up + c * uq
+          const wp = W[i][p], wq = W[i][q]
+          W[i][p] = c * wp - s * wq
+          W[i][q] = s * wp + c * wq
+        }
+        for (let i = 0; i < n; i++) {
+          const vp = V[i][p], vq = V[i][q]
+          V[i][p] = c * vp - s * vq
+          V[i][q] = s * vp + c * vq
         }
       }
     if (off < 1e-15) break
   }
-  const sigma: number[] = []
-  for (let j = 0; j < n; j++) {
-    let s = 0
-    for (let i = 0; i < m; i++) s += U[i][j] * U[i][j]
-    sigma.push(Math.sqrt(s))
+  // Normas de las columnas = valores singulares
+  const cols = Array.from({ length: n }, (_, j) => {
+    let s2 = 0
+    for (let i = 0; i < m; i++) s2 += W[i][j] * W[i][j]
+    return { j, sigma: Math.sqrt(s2) }
+  }).sort((a, b) => b.sigma - a.sigma)
+  const sigma = cols.map(c => c.sigma)
+  const U: Matrix = Array.from({ length: m }, (_, i) => cols.map(({ j, sigma: sg }) => (sg > 0 ? W[i][j] / sg : 0)))
+  const Vs: Matrix = Array.from({ length: n }, (_, i) => cols.map(({ j }) => V[i][j]))
+  return { U, sigma, V: Vs }
+}
+
+/** Valores singulares de A, de mayor a menor. */
+export function singularValues(A: Matrix): number[] {
+  return svd(A).sigma
+}
+
+/**
+ * PSEUDOINVERSA (Moore–Penrose): A⁺ = V Σ⁺ Uᵀ, donde Σ⁺ invierte solo los
+ * σ_i "no nulos" (mayores que rtol·σ_max). Existe para CUALQUIER matriz:
+ * cuadrada o rectangular, invertible o singular.
+ * Aquí se aplica directamente a b: x = A⁺b = Σ_i (u_iᵀ b / σ_i) v_i,
+ * sin formar A⁺. Si A tiene rango completo da la misma solución de mínimos
+ * cuadrados que QR; si no, da la de norma mínima.
+ */
+export function pseudoInverseSolve(A: Matrix, b: Vector, rtol = 1e-12): { x: Vector; rank: number } {
+  const { U, sigma, V } = svd(A)
+  const n = V.length
+  const x = new Array<number>(n).fill(0)
+  let rank = 0
+  for (let k = 0; k < sigma.length; k++) {
+    if (sigma[k] <= rtol * sigma[0]) continue // σ ≈ 0: no se invierte
+    rank++
+    let ub = 0
+    for (let i = 0; i < U.length; i++) ub += U[i][k] * b[i]
+    const coef = ub / sigma[k]
+    for (let i = 0; i < n; i++) x[i] += coef * V[i][k]
   }
-  return sigma.sort((a, b) => b - a)
+  return { x, rank }
+}
+
+/** Pseudoinversa explícita A⁺ = V Σ⁺ Uᵀ (n×m). */
+export function pseudoInverse(A: Matrix, rtol = 1e-12): Matrix {
+  const { U, sigma, V } = svd(A)
+  const n = V.length, m = U.length
+  const P: Matrix = Array.from({ length: n }, () => new Array(m).fill(0))
+  for (let k = 0; k < sigma.length; k++) {
+    if (sigma[k] <= rtol * sigma[0]) continue
+    for (let i = 0; i < n; i++)
+      for (let j = 0; j < m; j++) P[i][j] += (V[i][k] * U[j][k]) / sigma[k]
+  }
+  return P
+}
+
+/** Fila de una matriz que se calcula al vuelo: solo sus elementos no nulos. */
+export interface MatrixFreeRow {
+  cols: number[]
+  vals: number[]
+  rhs: number
+}
+
+export interface IterativeResult {
+  x: Vector
+  iterations: number
+  converged: boolean
+  /** ‖x_{k+1} - x_k‖_∞ en cada iteración */
+  history: number[]
+}
+
+/**
+ * Métodos ITERATIVOS de JACOBI y GAUSS–SEIDEL SIN GUARDAR LA MATRIZ.
+ * `row(i)` genera la fila i (sus a_ij no nulos y b_i) cuando hace falta y
+ * luego se descarta: en memoria solo vive el vector x (Jacobi: x y x_nuevo).
+ *   Jacobi:        x_i ← (b_i - Σ_{j≠i} a_ij x_j^(viejo)) / a_ii
+ *   Gauss–Seidel:  igual, pero usando los x_j ya actualizados en esta pasada.
+ * Convergen, por ejemplo, si A es estrictamente diagonal dominante.
+ */
+export function iterativeSolve(
+  n: number,
+  row: (i: number) => MatrixFreeRow,
+  method: 'jacobi' | 'gaussSeidel',
+  { tol = 1e-12, maxIter = 1000, x0 }: { tol?: number; maxIter?: number; x0?: Vector } = {},
+): IterativeResult {
+  const x = x0 ? x0.slice() : new Array<number>(n).fill(0)
+  const history: number[] = []
+  for (let k = 1; k <= maxIter; k++) {
+    const source = method === 'jacobi' ? x.slice() : x // Jacobi lee la iteración anterior
+    let change = 0
+    for (let i = 0; i < n; i++) {
+      const { cols, vals, rhs } = row(i)
+      let diag = 0
+      let s = rhs
+      for (let t = 0; t < cols.length; t++) {
+        if (cols[t] === i) diag = vals[t]
+        else s -= vals[t] * source[cols[t]]
+      }
+      if (diag === 0) throw new Error(`a_${i}${i} = 0: el método no está definido.`)
+      const xi = s / diag
+      change = Math.max(change, Math.abs(xi - x[i]))
+      x[i] = xi
+    }
+    history.push(change)
+    if (!Number.isFinite(change)) return { x, iterations: k, converged: false, history }
+    if (change < tol * Math.max(1, ...x.map(Math.abs))) return { x, iterations: k, converged: true, history }
+  }
+  return { x, iterations: maxIter, converged: false, history }
 }
 
 /** Número de condición en norma 2: cond(A) = σ_max / σ_min. */

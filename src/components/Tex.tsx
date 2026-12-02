@@ -7,5 +7,5 @@ export default function Tex({ children, block = false }: { children: string; blo
     () => katex.renderToString(children, { displayMode: block, throwOnError: false, strict: false }),
     [children, block],
   )
-  return block ? <div dangerouslySetInnerHTML={{ __html: html }} /> : <span dangerouslySetInnerHTML={{ __html: html }} />
+  return block ? <div className="relative overflow-x-auto overflow-y-hidden" dangerouslySetInnerHTML={{ __html: html }} /> : <span dangerouslySetInnerHTML={{ __html: html }} />
 }

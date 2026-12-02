@@ -1,13 +1,15 @@
 import { useMemo, useState } from 'react'
+import { Analogy, Topic } from '../components/Deeper'
 import LabPage from '../components/LabPage'
 import Plot, { COLORS, pathFrom } from '../components/Plot'
 import Tex from '../components/Tex'
-import { Alert, Button, Card, CardTitle, NumField, Table, TextField } from '../components/ui'
+import { Alert, Button, Card, CardTitle, Checkbox, NumField, Table, TextField } from '../components/ui'
 import { useWidth } from '../components/useWidth'
 import { fmt } from '../lib/format'
 import { parseFunction, type ParsedFunction } from '../lib/parseFunction'
 import {
-  bisection, bisectionTheoreticalIterations, correctDigits, newton, referenceRoot, regulaFalsi, secant,
+  bisection, bisectionTheoreticalIterations, chord, correctDigits, dampedNewton, illinois, newton, referenceRoot,
+  regulaFalsi, secant,
   type MethodId, type RootResult, type StopReason,
 } from '../numerics/roots'
 
@@ -16,6 +18,10 @@ const METHODS: { id: MethodId; name: string; emoji: string; color: string }[] = 
   { id: 'regulaFalsi', name: 'Regula Falsi', emoji: '📐', color: COLORS.orange },
   { id: 'newton', name: 'Newton', emoji: '🚀', color: COLORS.green },
   { id: 'secante', name: 'Secante', emoji: '📏', color: COLORS.purple },
+  // Variantes (se muestran al activar «Variantes»)
+  { id: 'illinois', name: 'Illinois', emoji: '🔧', color: COLORS.rose },
+  { id: 'newtonAmortiguado', name: 'Newton amortiguado', emoji: '🪂', color: '#0891b2' },
+  { id: 'cuerda', name: 'Cuerda (Whittaker)', emoji: '🪢', color: COLORS.slate },
 ]
 
 const STOP_TEXT: Record<StopReason, string> = {
@@ -61,7 +67,7 @@ function ErrorChart({ results, xStar }: { results: RootResult[]; xStar: number }
         })}
       </Plot>
       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-        {METHODS.map(m => (
+        {METHODS.filter(m => results.some(r => r.method === m.id)).map(m => (
           <span key={m.id} className="inline-flex items-center gap-1.5">
             <span className="inline-block h-1 w-4 rounded" style={{ background: m.color }} />
             {m.name}
@@ -155,7 +161,8 @@ function StepAnimation({ fn, params, results }: { fn: ParsedFunction; params: Pa
 
 function MethodCard({ r, refRoot }: { r: RootResult; refRoot: number | null }) {
   const m = METHODS.find(mm => mm.id === r.method)!
-  const showAB = r.method === 'biseccion' || r.method === 'regulaFalsi'
+  const showAB = r.method === 'biseccion' || r.method === 'regulaFalsi' || r.method === 'illinois'
+  const showLambda = r.method === 'newtonAmortiguado'
   return (
     <div className="rounded-2xl border border-slate-200 p-4 dark:border-slate-800" style={{ borderTop: `4px solid ${m.color}` }}>
       <div className="flex items-center justify-between">
@@ -174,10 +181,11 @@ function MethodCard({ r, refRoot }: { r: RootResult; refRoot: number | null }) {
           <summary className="text-sm font-medium text-indigo-600 dark:text-indigo-400">📋 Tabla de iteraciones ▾</summary>
           <Table
             className="mt-2 max-h-80 overflow-y-auto"
-            head={['k', ...(showAB ? ['a', 'b'] : []), 'x_k', 'f(x_k)', 'paso rel.', 'cifras ok']}
+            head={['k', ...(showAB ? ['a', 'b'] : []), ...(showLambda ? ['λ'] : []), 'x_k', 'f(x_k)', 'paso rel.', 'cifras ok']}
             rows={r.rows.map(row => [
               row.k,
               ...(showAB ? [fmt(row.a!, 8), fmt(row.b!, 8)] : []),
+              ...(showLambda ? [fmt(row.lambda!, 4)] : []),
               fmt(row.x, 14),
               fmt(row.fx, 3),
               fmt(row.relStep, 3),
@@ -192,6 +200,7 @@ function MethodCard({ r, refRoot }: { r: RootResult; refRoot: number | null }) {
 
 export default function Lab2Roots() {
   const [p, setP] = useState<Params>({ expr: 'x^2 - 2', a: 1, b: 2, x0: 1, tol: 1e-12, maxIter: 60 })
+  const [variants, setVariants] = useState(false)
   const set = (patch: Partial<Params>) => setP(q => ({ ...q, ...patch }))
 
   const parsed = useMemo(() => {
@@ -207,16 +216,19 @@ export default function Lab2Roots() {
     const { f, df } = parsed.fn
     const opts = { tol: p.tol, maxIter: p.maxIter }
     try {
-      return [
+      const base = [
         bisection(f, p.a, p.b, opts),
         regulaFalsi(f, p.a, p.b, opts),
         newton(f, df, p.x0, opts),
         secant(f, p.a, p.b, opts),
       ]
+      return variants
+        ? [...base, illinois(f, p.a, p.b, opts), dampedNewton(f, df, p.x0, opts), chord(f, df, p.x0, opts)]
+        : base
     } catch (e) {
       return (e as Error).message
     }
-  }, [parsed, p])
+  }, [parsed, p, variants])
 
   const ref = parsed.fn && Array.isArray(results) ? referenceRoot(parsed.fn.f, results) : null
   const N = p.b > p.a && p.tol > 0 ? bisectionTheoreticalIterations(p.a, p.b, p.tol) : NaN
@@ -243,7 +255,25 @@ export default function Lab2Roots() {
         { label: '√2: x² − 2 en [1, 2]', description: 'Raíz 1.41421356…; x₀ = 1', load: () => setP({ expr: 'x^2 - 2', a: 1, b: 2, x0: 1, tol: 1e-12, maxIter: 60 }) },
         { label: 'x² − log(10 + x), x₀ = 1.5', description: 'Raíz 1.5645919638 (log = logaritmo natural)', load: () => setP({ expr: 'x^2 - log(10 + x)', a: 1, b: 2, x0: 1.5, tol: 1e-12, maxIter: 60 }) },
         { label: '4cos(x) − eˣ en [0, 1]', description: 'Raíz 0.9047882179', load: () => setP({ expr: '4cos(x) - e^x', a: 0, b: 1, x0: 0.5, tol: 1e-12, maxIter: 60 }) },
+        { label: '🪂 arctan(x) con x₀ = 3', description: 'Newton se escapa; sus variantes no (activa «Variantes»)', load: () => { setVariants(true); setP({ expr: 'atan(x)', a: -1, b: 2, x0: 3, tol: 1e-12, maxIter: 60 }) } },
+        { label: '🔧 x¹⁰ − 1 en [0, 1.3]', description: 'Regula Falsi se estanca; Illinois lo arregla', load: () => { setVariants(true); setP({ expr: 'x^10 - 1', a: 0, b: 1.3, x0: 1.3, tol: 1e-12, maxIter: 200 }) } },
       ]}
+      deeper={
+        <>
+          <Topic title="✂️ Variantes de bisección">
+            <p><b>Regula Falsi</b>: en vez del punto medio usa el corte de la recta entre (a, f(a)) y (b, f(b)). Mantiene el cambio de signo, pero si un extremo se queda fijo avanza muy despacio.</p>
+            <p><b>Illinois</b> (Regula Falsi modificada): cuando el mismo extremo se retiene dos veces seguidas, divide a la mitad su valor de f; la recta se inclina y el extremo fijo por fin se mueve. Actívala con «Variantes» y prueba x¹⁰ − 1.</p>
+            <p><b>Brent</b> (<code>scipy.optimize.brentq</code>, <code>fzero</code> de MATLAB): combina bisección, secante e interpolación cuadrática inversa. Tiene la seguridad de la bisección y casi la velocidad de la secante.</p>
+          </Topic>
+          <Topic title="🚀 Variantes de Newton" formula="x_{k+1} = x_k + \lambda_k h_k,\quad h_k = -\frac{f(x_k)}{f'(x_k)},\quad 0<\lambda_k\le 1\qquad J(x_k)\,h_k = -F(x_k)">
+            <p><b>Secante</b>: aproxima f′ con dos puntos; no necesita derivada y tiene orden ≈ 1.618.</p>
+            <p><b>Newton amortiguado</b>: da solo una fracción λ del paso de Newton (se parte a la mitad mientras |f| no baje) para no diverger. Con arctan(x) desde x₀ = 3, Newton se escapa y la versión amortiguada converge.</p>
+            <p><b>Cuerda o Whittaker</b>: usa siempre la derivada del punto inicial, f′(x₀) (en sistemas, J(x₀)): una sola factorización, pero convergencia solo lineal.</p>
+            <p><b>Newton para sistemas</b>: en cada paso se resuelve J(xₖ) hₖ = −F(xₖ) y se hace xₖ₊₁ = xₖ + hₖ. El fractal del Lab 3 es justo esto con z = x + iy.</p>
+          </Topic>
+          <Analogy emoji="☕"><b>Bisección es como colar café</b>: cada pasada por el filtro deja la mitad del intervalo, hasta que solo queda la raíz.</Analogy>
+        </>
+      }
     >
       <Card>
         <CardTitle>⚙️ Datos de la carrera</CardTitle>
@@ -255,7 +285,15 @@ export default function Lab2Roots() {
           <NumField label="tolerancia" value={p.tol} min={1e-16} onChange={v => v > 0 && set({ tol: v })} />
           <NumField label="máx. iteraciones" value={p.maxIter} integer min={1} max={500} onChange={v => set({ maxIter: v })} />
         </div>
+        <div className="mt-3"><Checkbox label="➕ Variantes: Illinois, Newton amortiguado y cuerda" checked={variants} onChange={setVariants} /></div>
         {parsed.error && <div className="mt-3"><Alert kind="error">⚠️ {parsed.error}</Alert></div>}
+        {p.tol < Number.EPSILON && (
+          <div className="mt-3">
+            <Alert kind="warn">
+              ⚠️ La tolerancia es menor que el épsilon de la máquina (ε ≈ 2.2·10⁻¹⁶). En doble precisión no se puede garantizar tanto: el paso relativo nunca bajará de ε y los métodos pararán por máximo de iteraciones o porque f(x) dé 0 exacto.
+            </Alert>
+          </div>
+        )}
         {parsed.fn && (
           <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
             <div className="overflow-x-auto rounded-xl bg-slate-50 px-3 py-2 dark:bg-slate-800/60"><Tex>{`f(x) = ${parsed.fn.tex}`}</Tex></div>

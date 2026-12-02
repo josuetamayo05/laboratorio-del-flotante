@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Analogy, Topic } from '../components/Deeper'
 import LabPage from '../components/LabPage'
 import { Button, Card, CardTitle, Segmented, Slider } from '../components/ui'
 import { useWidth } from '../components/useWidth'
@@ -229,6 +230,18 @@ export default function Lab3Fractal() {
         </>
       }
       formula="z_{k+1} = z_k - \frac{p(z_k)}{p'(z_k)},\qquad z_k \in \mathbb{C}"
+      deeper={
+        <>
+          <Topic title="🧭 Newton para sistemas, visto en el plano" formula="z = x + iy:\quad J(x_k, y_k)\begin{pmatrix} h_x \\ h_y \end{pmatrix} = -\begin{pmatrix} \operatorname{Re} p \\ \operatorname{Im} p \end{pmatrix}">
+            <p>Escribir p(z) = 0 con z = x + iy es un <b>sistema de dos ecuaciones reales</b> con dos incógnitas. La división p/p′ en complejos es exactamente resolver J h = −F con el jacobiano 2×2: el fractal es Newton para sistemas en acción.</p>
+          </Topic>
+          <Topic title="🎯 ¿Por qué tanta sensibilidad al punto inicial?">
+            <p>La convergencia cuadrática de Newton es <b>local</b>: solo está garantizada si x₀ ya está cerca de una raíz simple. Lejos, la tangente puede mandar el iterado a cualquier parte; donde p′(z) ≈ 0 el paso es enorme.</p>
+            <p>Por eso en la práctica se combina con métodos globales: bisección o Brent en una variable, o <b>Newton amortiguado</b> (pasos λh con λ ≤ 1), que el Lab 2 tiene en «Variantes».</p>
+          </Topic>
+          <Analogy emoji="🧅">Cada iteración de Newton es como quitar una <b>capa de cebolla</b>: te acerca al centro, la raíz. Pero si empiezas en la frontera entre dos cebollas, no sabes en cuál acabarás.</Analogy>
+        </>
+      }
       examples={[
         { label: '🌸 z³ − 1: las tres raíces de la unidad', description: 'La clásica, vista completa', load: () => { setPolyId('z3'); setView(HOME) } },
         { label: '🔍 Zoom en una frontera de z³ − 1', description: 'Centro (−0.5, 0), ×40: la estructura se repite', load: () => { setPolyId('z3'); setMaxIter(60); setView({ cx: -0.56, cy: 0, span: 0.1 }) } },

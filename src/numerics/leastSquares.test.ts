@@ -8,10 +8,10 @@ describe('Ajuste de la demanda eléctrica', () => {
   const demand = [74, 79, 80, 90, 105, 142, 122]
   it('ACEPTACIÓN: recta y = 10.5357x - 21046.32 y pronósticos', () => {
     const r = polyFit(years, demand, 1)
-    expect(r.qr[1]).toBeCloseTo(10.5357, 4)
-    expect(r.qr[0]).toBeCloseTo(-21046.32, 2)
-    expect(polyEval(r.qr, 2011)).toBeCloseTo(141.0, 1)
-    expect(polyEval(r.qr, 2012)).toBeCloseTo(151.54, 2)
+    expect(r.qr![1]).toBeCloseTo(10.5357, 4)
+    expect(r.qr![0]).toBeCloseTo(-21046.32, 2)
+    expect(polyEval(r.qr!, 2011)).toBeCloseTo(141.0, 1)
+    expect(polyEval(r.qr!, 2012)).toBeCloseTo(151.54, 2)
     expect(r.normal![1]).toBeCloseTo(10.5357, 3)
   })
   it('cond(GᵀG) ≈ cond(G)²', () => {
@@ -44,5 +44,20 @@ describe('Órbita del planeta', () => {
   it('la cónica ajustada casi pasa por los datos', () => {
     const k = fitConic(ORBIT_X, ORBIT_Y)
     ORBIT_X.forEach((x, i) => expect(Math.abs(conicValue(k, x, ORBIT_Y[i]))).toBeLessThan(0.01))
+  })
+})
+
+describe('Pseudoinversa en el ajuste', () => {
+  it('con rango completo coincide con QR', () => {
+    const r = polyFit([0, 1, 2, 3, 4], [1, 3, 2, 5, 4], 2)
+    expect(r.rank).toBe(3)
+    r.svd.forEach((c, i) => expect(c).toBeCloseTo(r.qr![i], 10))
+  })
+  it('sin rango completo QR no puede, pero la pseudoinversa sí', () => {
+    // Solo 2 abscisas distintas y grado 2: G tiene rango 2 < 3
+    const r = polyFit([1, 1, 2, 2], [1, 3, 2, 4], 2)
+    expect(r.rank).toBe(2)
+    expect(r.qr).toBeNull()
+    expect(r.residualSVD).toBeCloseTo(2, 10) // ‖(−1, 1, −1, 1)‖
   })
 })

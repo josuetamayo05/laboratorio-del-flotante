@@ -1,7 +1,7 @@
 /**
  * Ajustes por mínimos cuadrados: polinomio y cónica (órbita de un planeta).
  */
-import { cond2, leastSquaresNormal, leastSquaresQR, matMul, transpose, type Matrix } from './linalg'
+import { cond2, leastSquaresNormal, leastSquaresQR, matMul, pseudoInverseSolve, transpose, type Matrix } from './linalg'
 
 /** Matriz de Vandermonde G[i] = [1, x_i, x_i², …, x_i^grado] */
 export function vandermonde(xs: readonly number[], degree: number): Matrix {
@@ -16,8 +16,13 @@ export function polyEval(coef: readonly number[], x: number): number {
 }
 
 export interface PolyFitResult {
-  /** Coeficientes por QR (de menor a mayor grado) */
-  qr: number[]
+  /** Coeficientes por QR (de menor a mayor grado); null si G no tiene rango completo */
+  qr: number[] | null
+  qrError?: string
+  /** Coeficientes por la pseudoinversa G⁺ = VΣ⁺Uᵀ (SVD): siempre existe */
+  svd: number[]
+  /** Rango numérico de G (número de σ no nulos) */
+  rank: number
   /** Coeficientes por ecuaciones normales */
   normal: number[] | null
   normalError?: string
@@ -26,6 +31,7 @@ export interface PolyFitResult {
   /** Residuo ‖Gx - y‖₂ de cada método */
   residualQR: number
   residualNormal: number
+  residualSVD: number
 }
 
 function residual(G: Matrix, coef: number[], y: readonly number[]): number {
@@ -37,11 +43,28 @@ function residual(G: Matrix, coef: number[], y: readonly number[]): number {
   return Math.sqrt(s)
 }
 
-/** Ajuste polinomial de grado dado por QR y por ecuaciones normales. */
+/**
+ * Ajuste polinomial de grado dado por tres caminos:
+ *  - QR de Householder (el recomendado),
+ *  - ecuaciones normales (rápido, pero eleva al cuadrado la condición),
+ *  - pseudoinversa con la SVD (funciona incluso si G no tiene rango completo:
+ *    da la solución de norma mínima).
+ */
 export function polyFit(xs: readonly number[], ys: readonly number[], degree: number): PolyFitResult {
-  if (xs.length < degree + 1) throw new Error(`Para grado ${degree} se necesitan al menos ${degree + 1} puntos.`)
+  if (xs.length < 1) throw new Error('Hacen falta datos.')
   const G = vandermonde(xs, degree)
-  const qr = leastSquaresQR(G, ys.slice())
+  const { x: svdCoef, rank } = pseudoInverseSolve(G, ys.slice())
+  let qr: number[] | null = null
+  let qrError: string | undefined
+  if (rank < degree + 1) {
+    qrError = `G tiene rango ${rank} < ${degree + 1}: R tiene ceros en la diagonal y QR no puede despejar.`
+  } else {
+    try {
+      qr = leastSquaresQR(G, ys.slice())
+    } catch (e) {
+      qrError = (e as Error).message
+    }
+  }
   let normal: number[] | null = null
   let normalError: string | undefined
   try {
@@ -53,12 +76,16 @@ export function polyFit(xs: readonly number[], ys: readonly number[], degree: nu
   }
   return {
     qr,
+    qrError,
+    svd: svdCoef,
+    rank,
     normal,
     normalError,
     condG: cond2(G),
     condGtG: cond2(matMul(transpose(G), G)),
-    residualQR: residual(G, qr, ys),
+    residualQR: qr ? residual(G, qr, ys) : NaN,
     residualNormal: normal ? residual(G, normal, ys) : NaN,
+    residualSVD: residual(G, svdCoef, ys),
   }
 }
 

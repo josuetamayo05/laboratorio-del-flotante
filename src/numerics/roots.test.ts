@@ -71,3 +71,30 @@ describe('Raíces', () => {
     expect(referenceRoot(f, rs)).toBeCloseTo(Math.SQRT2, 15)
   })
 })
+
+import { chord, dampedNewton, illinois } from './roots'
+
+describe('Variantes de bisección y de Newton', () => {
+  const f = (x: number) => x * x - 2, df = (x: number) => 2 * x
+  const o = { tol: 1e-12, maxIter: 200 }
+  it('Illinois no se estanca como Regula Falsi', () => {
+    // x^10 − 1 en [0, 1.3]: Regula Falsi deja un extremo fijo mucho tiempo
+    const g = (x: number) => x ** 10 - 1
+    const rf = regulaFalsi(g, 0, 1.3, o), il = illinois(g, 0, 1.3, o)
+    expect(il.root!).toBeCloseTo(1, 10)
+    expect(il.iterations).toBeLessThan(rf.iterations / 3)
+  })
+  it('Newton amortiguado converge donde Newton diverge (arctan, x0 = 3)', () => {
+    const dfa = (x: number) => 1 / (1 + x * x)
+    expect(newton(Math.atan, dfa, 3, o).converged).toBe(false)
+    const d = dampedNewton(Math.atan, dfa, 3, o)
+    expect(d.converged).toBe(true)
+    expect(Math.abs(d.root!)).toBeLessThan(1e-10)
+    expect(d.rows[0].lambda).toBeLessThan(1)
+  })
+  it('la cuerda converge solo linealmente', () => {
+    const c = chord(f, df, 1, o), n = newton(f, df, 1, o)
+    expect(c.root!).toBeCloseTo(Math.SQRT2, 10)
+    expect(c.iterations).toBeGreaterThan(3 * n.iterations)
+  })
+})

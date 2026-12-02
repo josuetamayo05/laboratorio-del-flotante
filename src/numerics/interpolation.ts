@@ -1,6 +1,7 @@
 /**
- * Interpolación polinomial (forma de Newton) y spline cúbico natural.
+ * Interpolación polinomial (forma de Newton) y splines cúbicos.
  */
+import { iterativeSolve, type IterativeResult } from './linalg'
 
 /**
  * Tabla de diferencias divididas.
@@ -43,6 +44,22 @@ export function newtonEval(xs: readonly number[], coef: readonly number[], x: nu
   let p = coef[n - 1]
   for (let i = n - 2; i >= 0; i--) p = p * (x - xs[i]) + coef[i]
   return p
+}
+
+/**
+ * Horner generalizado: evalúa p(x), p'(x) y p''(x) a la vez desde la forma de
+ * Newton, sin pasar a la forma estándar (que estaría mal condicionada).
+ */
+export function newtonEvalDerivs(xs: readonly number[], coef: readonly number[], x: number): [number, number, number] {
+  const n = coef.length
+  let p = coef[n - 1], d1 = 0, d2 = 0
+  for (let i = n - 2; i >= 0; i--) {
+    const t = x - xs[i]
+    d2 = d2 * t + 2 * d1
+    d1 = d1 * t + p
+    p = p * t + coef[i]
+  }
+  return [p, d1, d2]
 }
 
 /**
@@ -101,8 +118,40 @@ export interface SplinePiece {
   d: number
 }
 
+function steps(xs: readonly number[]): number[] {
+  const h: number[] = []
+  for (let i = 0; i < xs.length - 1; i++) {
+    h.push(xs[i + 1] - xs[i])
+    if (!(h[i] > 0)) throw new Error('Los nodos deben estar ordenados y ser distintos.')
+  }
+  return h
+}
+
+/**
+ * Con las segundas derivadas M_i = S''(x_i) ya conocidas, cada tramo es
+ *   a = y_i,  b = (y_{i+1}-y_i)/h_i - h_i(2M_i + M_{i+1})/6,
+ *   c = M_i/2,  d = (M_{i+1} - M_i)/(6h_i).
+ */
+export function piecesFromMoments(xs: readonly number[], ys: readonly number[], M: readonly number[]): SplinePiece[] {
+  const h = steps(xs)
+  return h.map((hi, i) => ({
+    x0: xs[i],
+    x1: xs[i + 1],
+    a: ys[i],
+    b: (ys[i + 1] - ys[i]) / hi - (hi * (2 * M[i] + M[i + 1])) / 6,
+    c: M[i] / 2,
+    d: (M[i + 1] - M[i]) / (6 * hi),
+  }))
+}
+
 /**
  * Spline cúbico NATURAL (S'' = 0 en los extremos).
+ *
+ * ¿Por qué hacen falta condiciones extra? Con n tramos hay 4n incógnitas
+ * (a, b, c, d de cada tramo). Interpolar da 2n ecuaciones y la continuidad
+ * de S' y S'' en los n-1 nodos interiores, 2(n-1): en total 4n-2. FALTAN 2,
+ * y según cuáles se elijan sale el tipo de spline (natural, sujeto, periódico,
+ * not-a-knot).
  *
  * Incógnitas: M_i = S''(x_i). Con h_i = x_{i+1} - x_i, la continuidad de S'
  * da, para i = 1..n-1:
@@ -114,11 +163,7 @@ export interface SplinePiece {
 export function naturalCubicSpline(xs: readonly number[], ys: readonly number[]): SplinePiece[] {
   const n = xs.length - 1 // número de tramos
   if (n < 1) throw new Error('Se necesitan al menos 2 puntos.')
-  const h: number[] = []
-  for (let i = 0; i < n; i++) {
-    h.push(xs[i + 1] - xs[i])
-    if (!(h[i] > 0)) throw new Error('Los nodos deben estar ordenados y ser distintos.')
-  }
+  const h = steps(xs)
   const M = new Array<number>(n + 1).fill(0)
   if (n >= 2) {
     const sub: number[] = [], diag: number[] = [], sup: number[] = [], rhs: number[] = []
@@ -131,18 +176,93 @@ export function naturalCubicSpline(xs: readonly number[], ys: readonly number[])
     const inner = thomas(sub, diag, sup, rhs)
     for (let i = 1; i < n; i++) M[i] = inner[i - 1]
   }
-  const pieces: SplinePiece[] = []
-  for (let i = 0; i < n; i++) {
-    pieces.push({
-      x0: xs[i],
-      x1: xs[i + 1],
-      a: ys[i],
-      b: (ys[i + 1] - ys[i]) / h[i] - (h[i] * (2 * M[i] + M[i + 1])) / 6,
-      c: M[i] / 2,
-      d: (M[i + 1] - M[i]) / (6 * h[i]),
-    })
+  return piecesFromMoments(xs, ys, M)
+}
+
+/**
+ * Spline cúbico SUJETO (clamped): en vez de S'' = 0 se fijan las pendientes
+ * en los extremos, S'(x_0) = d0 y S'(x_n) = dn. Las dos ecuaciones que
+ * faltaban son ahora:
+ *   2h_0 M_0 + h_0 M_1 = 6[(y_1-y_0)/h_0 - d0]
+ *   h_{n-1} M_{n-1} + 2h_{n-1} M_n = 6[dn - (y_n-y_{n-1})/h_{n-1}]
+ * El sistema sigue siendo tridiagonal (n+1 incógnitas): Thomas, O(n).
+ */
+export function clampedCubicSpline(xs: readonly number[], ys: readonly number[], d0: number, dn: number): SplinePiece[] {
+  const n = xs.length - 1
+  if (n < 1) throw new Error('Se necesitan al menos 2 puntos.')
+  const h = steps(xs)
+  const sub: number[] = [0], diag: number[] = [2 * h[0]], sup: number[] = [h[0]]
+  const rhs: number[] = [6 * ((ys[1] - ys[0]) / h[0] - d0)]
+  for (let i = 1; i < n; i++) {
+    sub.push(h[i - 1])
+    diag.push(2 * (h[i - 1] + h[i]))
+    sup.push(h[i])
+    rhs.push(6 * ((ys[i + 1] - ys[i]) / h[i] - (ys[i] - ys[i - 1]) / h[i - 1]))
   }
-  return pieces
+  sub.push(h[n - 1])
+  diag.push(2 * h[n - 1])
+  sup.push(0)
+  rhs.push(6 * (dn - (ys[n] - ys[n - 1]) / h[n - 1]))
+  return piecesFromMoments(xs, ys, thomas(sub, diag, sup, rhs))
+}
+
+/**
+ * El MISMO sistema del spline natural, pero resuelto con Jacobi o
+ * Gauss–Seidel SIN GUARDAR LA MATRIZ: cada fila (h_{i-1}, 2(h_{i-1}+h_i), h_i)
+ * se calcula a partir de los nodos justo cuando se necesita. Converge porque
+ * la matriz es estrictamente diagonal dominante: 2(h_{i-1}+h_i) > h_{i-1}+h_i.
+ */
+export function naturalSplineMomentsIterative(
+  xs: readonly number[],
+  ys: readonly number[],
+  method: 'jacobi' | 'gaussSeidel',
+  tol = 1e-12,
+): IterativeResult & { M: number[] } {
+  const n = xs.length - 1
+  const inner = Math.max(0, n - 1)
+  const res = iterativeSolve(
+    inner,
+    r => {
+      const i = r + 1 // fila del nodo interior i
+      const h0 = xs[i] - xs[i - 1], h1 = xs[i + 1] - xs[i]
+      const cols: number[] = [], vals: number[] = []
+      if (r > 0) { cols.push(r - 1); vals.push(h0) }
+      cols.push(r); vals.push(2 * (h0 + h1))
+      if (r < inner - 1) { cols.push(r + 1); vals.push(h1) }
+      return { cols, vals, rhs: 6 * ((ys[i + 1] - ys[i]) / h1 - (ys[i] - ys[i - 1]) / h0) }
+    },
+    method,
+    { tol, maxIter: 5000 },
+  )
+  return { ...res, M: [0, ...res.x, 0] }
+}
+
+/**
+ * "Energía de flexión" ∫ S''(x)² dx, exacta tramo a tramo:
+ * S'' = 2c + 6d·t en [0, h]  ⇒  ∫ = 4c²h + 12cd·h² + 12d²·h³.
+ * El spline natural es, entre TODAS las funciones C² que interpolan los
+ * datos, la que minimiza esta integral (curvatura mínima): es la forma de una
+ * regla elástica sujeta en los nodos y libre en los extremos.
+ */
+export function splineBendingEnergy(pieces: readonly SplinePiece[]): number {
+  let e = 0
+  for (const { x0, x1, c, d } of pieces) {
+    const h = x1 - x0
+    e += 4 * c * c * h + 12 * c * d * h * h + 12 * d * d * h * h * h
+  }
+  return e
+}
+
+/** ∫ p''(x)² dx del polinomio interpolante, con Simpson compuesto. */
+export function polyBendingEnergy(xs: readonly number[], coef: readonly number[], a: number, b: number, intervals = 2000): number {
+  const m = intervals % 2 === 0 ? intervals : intervals + 1
+  const h = (b - a) / m
+  let s = 0
+  for (let k = 0; k <= m; k++) {
+    const p2 = newtonEvalDerivs(xs, coef, a + k * h)[2]
+    s += (k === 0 || k === m ? 1 : k % 2 ? 4 : 2) * p2 * p2
+  }
+  return (s * h) / 3
 }
 
 /** Evalúa el spline (búsqueda binaria del tramo + Horner del cúbico). */
@@ -167,12 +287,25 @@ export function equispaced(a: number, b: number, n: number): number[] {
   return Array.from({ length: n }, (_, i) => a + ((b - a) * i) / (n - 1))
 }
 
+/** Derivada de la función de Runge: f'(x) = -50x / (1+25x²)² */
+export const rungeDerivative = (x: number) => (-50 * x) / (1 + 25 * x * x) ** 2
+
 /**
- * Experimento de Runge: interpola f con n nodos equiespaciados en [-1, 1] y
- * mide el error máximo (en una malla fina) del polinomio y del spline.
+ * n nodos de CHEBYSHEV en [a, b]: x_k = (a+b)/2 + (b-a)/2 · cos((2k+1)π / 2n).
+ * Se amontonan cerca de los extremos, justo donde el polinomio con nodos
+ * equiespaciados oscila; así el error de interpolación se reparte mejor.
  */
-export function rungeExperiment(n: number, samples = 2001) {
-  const xs = equispaced(-1, 1, n)
+export function chebyshevNodes(a: number, b: number, n: number): number[] {
+  return Array.from({ length: n }, (_, k) => (a + b) / 2 + ((b - a) / 2) * Math.cos(((2 * k + 1) * Math.PI) / (2 * n))).sort((p, q) => p - q)
+}
+
+/**
+ * Experimento de Runge: interpola f con n nodos (equiespaciados o de
+ * Chebyshev) en [-1, 1] y mide el error máximo, en una malla fina, del
+ * polinomio y del spline.
+ */
+export function rungeExperiment(n: number, samples = 2001, nodes: 'equi' | 'cheb' = 'equi') {
+  const xs = nodes === 'cheb' ? chebyshevNodes(-1, 1, n) : equispaced(-1, 1, n)
   const ys = xs.map(runge)
   const coef = newtonCoefficients(xs, ys)
   const spline = naturalCubicSpline(xs, ys)

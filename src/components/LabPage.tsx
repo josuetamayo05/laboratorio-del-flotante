@@ -15,7 +15,7 @@ export interface Example {
  *  (c) "Pruébalo tú" con ejemplos que se cargan con un clic.
  */
 export default function LabPage({
-  emoji, title, subtitle, children, explanation, formula, examples,
+  emoji, title, subtitle, children, explanation, formula, examples, deeper,
 }: {
   emoji: string
   title: string
@@ -24,6 +24,8 @@ export default function LabPage({
   explanation: ReactNode
   formula: string | string[]
   examples: Example[]
+  /** Notas de ampliación (recuadro plegable al final) */
+  deeper?: ReactNode
 }) {
   const formulas = Array.isArray(formula) ? formula : [formula]
   return (
@@ -67,6 +69,16 @@ export default function LabPage({
       </div>
 
       <div id="zona-interactiva" className="scroll-mt-20 space-y-4">{children}</div>
+
+      {deeper && (
+        <details className="group rounded-2xl border border-amber-200 bg-amber-50/60 p-4 sm:p-5 dark:border-amber-500/30 dark:bg-amber-500/10">
+          <summary className="flex items-center justify-between font-semibold">
+            <span>📚 Para profundizar</span>
+            <span className="text-sm font-normal text-slate-500 transition group-open:rotate-180">▾</span>
+          </summary>
+          <div className="deeper mt-3 space-y-4 text-sm leading-relaxed text-slate-700 dark:text-slate-300">{deeper}</div>
+        </details>
+      )}
     </div>
   )
 }

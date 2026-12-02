@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { Analogy, Topic } from '../components/Deeper'
 import LabPage from '../components/LabPage'
 import Tex from '../components/Tex'
 import { Alert, Button, Card, CardTitle, NumField, Stat, Table, TextField } from '../components/ui'
@@ -180,6 +181,9 @@ function PythonDemo() {
     { code: '0.3 * 3', out: pythonRepr(0.3 * 3) },
     { code: '1e100 + 1e83 == 1e100', out: 1e100 + 1e83 === 1e100 ? 'True' : 'False', ok: false },
     { code: "f'{0.1:.55f}'", out: (0.1).toFixed(55) },
+    { code: 'sys.float_info.epsilon', out: pythonRepr(Number.EPSILON) },
+    { code: '1 + 2**-53 == 1', out: 1 + 2 ** -53 === 1 ? 'True' : 'False', ok: false },
+    { code: '1 + 2**-52 == 1', out: 1 + 2 ** -52 === 1 ? 'True' : 'False' },
   ]
   const sums = [
     { label: 'sum(xs)  # orden normal', v: naiveSum(xs), note: 'cada 1e83 se "pierde" al sumarse a 1e100' },
@@ -272,6 +276,20 @@ export default function Lab1Floats() {
           <p>Los flotantes <b>no están equiespaciados</b>: dentro de cada exponente la distancia es constante (βᵉ⁻ᵖ) y se multiplica por β al pasar al siguiente. Cerca de 0 hay un hueco (underflow).</p>
           <p>Cualquier real x se aproxima por fl(x). Con redondeo al más cercano el error relativo es como mucho ε/2 (la unidad de redondeo); truncando, menos de ε.</p>
           <p>Por eso 0.1 no existe en binario, y por eso sumar números de tamaños muy distintos pierde información.</p>
+        </>
+      }
+      deeper={
+        <>
+          <Topic
+            title="🎯 ¿Por qué importa tanto el épsilon de la máquina?"
+            formula="\mathrm{fl}(x) = x(1+\delta),\quad |\delta| \le \tfrac{\varepsilon}{2}\qquad\varepsilon_{\text{doble}} = 2^{-52} \approx 2.22\times 10^{-16}"
+          >
+            <p>Es la cota del <b>error relativo</b> que se comete al guardar cualquier número: todo dato entra ya con un error de hasta ε/2. En doble precisión eso son unas <b>16 cifras</b>: ningún cálculo puede ser más exacto.</p>
+            <p>Mira la consola de arriba: <code>1 + 2⁻⁵³</code> vuelve a dar 1 (está por debajo de ε/2), pero <code>1 + 2⁻⁵²</code> ya no.</p>
+            <p>Se combina con la condición del problema: se pierden unas log₁₀ cond cifras, así que si <b>cond ≈ 1/ε ≈ 4.5·10¹⁵ no queda ninguna cifra correcta</b> (lo verás en el Lab 5).</p>
+            <p>También dice cuándo parar un método iterativo: pedir una tolerancia relativa menor que ε no tiene sentido (el Lab 2 te avisa si lo intentas).</p>
+          </Topic>
+          <Analogy emoji="🧀">La recta de los flotantes es como un <b>queso suizo</b>: está llena de huecos. Un real que cae en un hueco no existe para la máquina y se redondea al borde más cercano; y los huecos son más grandes cuanto más lejos del centro (del 0).</Analogy>
         </>
       }
       formula={[
