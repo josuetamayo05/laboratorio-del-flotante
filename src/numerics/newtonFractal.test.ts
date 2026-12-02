@@ -15,7 +15,7 @@ describe('Fractal de Newton', () => {
       const [pr, pi] = hornerComplex(Z3, r, i)
       expect(Math.hypot(pr, pi)).toBeLessThan(1e-12)
     }
-    const real = roots.find(([r, i]) => Math.abs(i) < 1e-9)!
+    const real = roots.find(([, i]) => Math.abs(i) < 1e-9)!
     expect(real[0]).toBeCloseTo(1, 12)
   })
   it('z³-2z+2: la raíz real es ≈ -1.7693 y desde 0 hay un ciclo 0→1→0', () => {
